@@ -1,0 +1,6 @@
+{
+  "name": "OmniMobile: Universal iOS & Android Web Emulator",
+  "description": "Professional browser-based mobile device emulator supporting iOS and Android environments, responsive web browser, APK installer, developer tools, and device configurations.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
