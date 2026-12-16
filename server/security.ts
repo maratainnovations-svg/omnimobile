@@ -102,7 +102,7 @@ export async function safeFetchPublicUrl(
   rawUrl: string,
   headers: Record<string, string>,
   maxRedirects = 5,
-  options?: { method?: string; timeoutMs?: number }
+  options?: { method?: string; timeoutMs?: number; body?: string | Buffer }
 ): Promise<{ response: Response; finalUrl: string }> {
   let currentUrl = rawUrl;
   const method = options?.method || 'GET';
@@ -114,12 +114,16 @@ export async function safeFetchPublicUrl(
     const timeout = setTimeout(() => controller.abort(), timeoutMs);
 
     try {
-      const response = await fetch(validated.toString(), {
+      const fetchInit: RequestInit = {
         method,
         headers,
         redirect: 'manual',
         signal: controller.signal,
-      });
+      };
+      if (options?.body !== undefined && method !== 'GET' && method !== 'HEAD') {
+        fetchInit.body = options.body as BodyInit;
+      }
+      const response = await fetch(validated.toString(), fetchInit);
 
       if (response.status >= 300 && response.status < 400) {
         const location = response.headers.get('location');

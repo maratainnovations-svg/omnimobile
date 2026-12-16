@@ -555,10 +555,11 @@ async function createServer() {
     return res.redirect(`https://www.google.com/search?igu=1&q=${encodeURIComponent(q)}`);
   });
 
-  // Hardened SSRF-safe HTTP Proxy with navigation interception & header stripping
-  app.get('/api/proxy', async (req, res) => {
+  // Hardened SSRF-safe HTTP Proxy with navigation, fetch/XHR, history & SW shims
+  app.all('/api/proxy', async (req, res) => {
     const targetUrl = typeof req.query.url === 'string' ? req.query.url.trim() : '';
     const uaKey = typeof req.query.ua === 'string' && USER_AGENTS[req.query.ua] ? req.query.ua : 'ios';
+    const method = ['GET', 'HEAD', 'POST'].includes(req.method.toUpperCase()) ? req.method.toUpperCase() : 'GET';
 
     if (!targetUrl) {
       return res.status(400).send('Missing url parameter');
@@ -566,10 +567,27 @@ async function createServer() {
 
     const startTime = Date.now();
     try {
-      const { response, finalUrl } = await safeFetchPublicUrl(targetUrl, {
+      const forwardHeaders: Record<string, string> = {
         'User-Agent': USER_AGENTS[uaKey],
-        'Accept': 'text/html,application/xhtml+xml,application/xml;q=0.9,image/webp,*/*;q=0.8',
+        'Accept': req.headers.accept || 'text/html,application/xhtml+xml,application/xml;q=0.9,image/webp,*/*;q=0.8',
         'Accept-Language': 'en-US,en;q=0.9',
+      };
+      let bodyToSend: string | undefined;
+      if (method === 'POST') {
+        const reqContentType = req.headers['content-type'] || '';
+        if (reqContentType) forwardHeaders['Content-Type'] = String(reqContentType);
+        if (req.body !== undefined) {
+          bodyToSend = typeof req.body === 'string'
+            ? req.body
+            : reqContentType.includes('application/x-www-form-urlencoded')
+            ? new URLSearchParams(req.body as Record<string, string>).toString()
+            : JSON.stringify(req.body);
+        }
+      }
+
+      const { response, finalUrl } = await safeFetchPublicUrl(targetUrl, forwardHeaders, 5, {
+        method,
+        body: bodyToSend,
       });
 
       const contentType = response.headers.get('content-type') || 'text/html';
@@ -591,6 +609,71 @@ async function createServer() {
 <script>
 (function() {
   var baseUrl = ${JSON.stringify(finalUrl)};
+  var targetOrigin = ${JSON.stringify(origin)};
+  var proxyPrefix = '/api/proxy?ua=' + encodeURIComponent(${JSON.stringify(uaKey)}) + '&url=';
+
+  function toProxyUrl(inputUrl) {
+    try {
+      var resolved = new URL(inputUrl, baseUrl).toString();
+      if ((resolved.startsWith('http://') || resolved.startsWith('https://')) && !resolved.includes('/api/proxy?')) {
+        return proxyPrefix + encodeURIComponent(resolved);
+      }
+    } catch (_) {}
+    return inputUrl;
+  }
+
+  // Prevent history.pushState/replaceState SecurityError when target paths differ from proxy origin
+  if (window.history) {
+    var origPush = window.history.pushState;
+    var origReplace = window.history.replaceState;
+    window.history.pushState = function(state, title, url) {
+      try { return origPush.apply(window.history, arguments); } catch (_) {}
+    };
+    window.history.replaceState = function(state, title, url) {
+      try { return origReplace.apply(window.history, arguments); } catch (_) {}
+    };
+  }
+
+  // Neutralize service worker registration inside sandboxed proxy
+  if (navigator.serviceWorker) {
+    try {
+      navigator.serviceWorker.register = function() { return Promise.resolve({}); };
+    } catch (_) {}
+  }
+
+  // Rewrite relative or same-target-origin fetch() calls through /api/proxy
+  if (window.fetch) {
+    var origFetch = window.fetch;
+    window.fetch = function(input, init) {
+      try {
+        if (typeof input === 'string') {
+          if (input.startsWith('/') || input.startsWith(targetOrigin)) {
+            input = toProxyUrl(input);
+          }
+        } else if (input && typeof input.url === 'string') {
+          if (input.url.startsWith(window.location.origin + '/') || input.url.startsWith(targetOrigin)) {
+            var rewritten = toProxyUrl(input.url.replace(window.location.origin, targetOrigin));
+            input = new Request(rewritten, input);
+          }
+        }
+      } catch (_) {}
+      return origFetch.call(window, input, init);
+    };
+  }
+
+  // Rewrite relative or same-target-origin XMLHttpRequest calls through /api/proxy
+  if (window.XMLHttpRequest && window.XMLHttpRequest.prototype) {
+    var origOpen = window.XMLHttpRequest.prototype.open;
+    window.XMLHttpRequest.prototype.open = function(method, url) {
+      try {
+        if (typeof url === 'string' && (url.startsWith('/') || url.startsWith(targetOrigin))) {
+          arguments[1] = toProxyUrl(url);
+        }
+      } catch (_) {}
+      return origOpen.apply(this, arguments);
+    };
+  }
+
   document.addEventListener('click', function(e) {
     var el = e.target;
     while (el && el.tagName !== 'A') el = el.parentElement;
