@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { useEmulator, formatDisplayUrl } from '../context/EmulatorContext';
 import { POPULAR_BOOKMARKS } from '../utils/mockData';
+import { BrowserStartPage } from './BrowserStartPage';
 import {
   Globe,
   RotateCw,
@@ -329,6 +330,11 @@ export const BrowserView: React.FC = () => {
                   Retry Connection
                 </button>
               </div>
+            ) : isLoadedHome ? (
+              <BrowserStartPage
+                darkMode={settings.darkMode}
+                onNavigate={(url) => navigateTab(activeTab.id, url)}
+              />
             ) : (
               <iframe
                 key={`${activeTab.id}-${activeTab.reloadNonce}`}

@@ -61,6 +61,10 @@ export const ApkManager: React.FC = () => {
           });
 
           setUploadProgress(85);
+          const contentType = response.headers.get('content-type') || '';
+          if (!contentType.includes('application/json')) {
+            throw new Error('APK binary parsing requires the Node.js backend server (server.ts), which is not active on static hosting.');
+          }
           const data = await response.json();
 
           if (!response.ok) {

@@ -288,7 +288,8 @@ export const EmulatorProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   const refreshRuntimeStatus = useCallback(async () => {
     try {
       const res = await fetch('/api/runtime/status');
-      if (res.ok) {
+      const ct = res.headers.get('content-type') || '';
+      if (res.ok && ct.includes('application/json')) {
         const data = await res.json();
         setRuntimeStatus(data);
       }
@@ -520,6 +521,20 @@ export const EmulatorProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     const start = Date.now();
     try {
       const res = await fetch(`/api/check-embed?url=${encodeURIComponent(targetUrl)}`);
+      const ct = res.headers.get('content-type') || '';
+      if (!res.ok || !ct.includes('application/json')) {
+        // Static-only hosting (e.g. Cloudflare Workers SPA assets without Node backend):
+        // Use direct iframe embed rather than /api/proxy (which would serve index.html recursively).
+        setBrowserTabs(prev =>
+          prev.map(t =>
+            t.id === tabId && t.url === targetUrl
+              ? { ...t, loadedUrl: targetUrl, useDirectEmbed: true }
+              : t
+          )
+        );
+        scheduleTabSafetyTimer(tabId);
+        return;
+      }
       const data = await res.json();
       const canDirect = Boolean(data.embeddable);
       setBrowserTabs(prev =>
@@ -541,7 +556,7 @@ export const EmulatorProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       setBrowserTabs(prev =>
         prev.map(t =>
           t.id === tabId && t.url === targetUrl
-            ? { ...t, loadedUrl: targetUrl, useDirectEmbed: false }
+            ? { ...t, loadedUrl: targetUrl, useDirectEmbed: true }
             : t
         )
       );

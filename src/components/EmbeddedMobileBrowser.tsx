@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { useEmulator, formatDisplayUrl } from '../context/EmulatorContext';
 import { POPULAR_BOOKMARKS } from '../utils/mockData';
+import { BrowserStartPage } from './BrowserStartPage';
 import {
   ArrowLeft,
   ArrowRight,
@@ -335,6 +336,11 @@ export const EmbeddedMobileBrowser: React.FC<EmbeddedMobileBrowserProps> = ({ pl
               Try Again
             </button>
           </div>
+        ) : isLoadedHome ? (
+          <BrowserStartPage
+            darkMode={isDark}
+            onNavigate={(url) => navigateTab(activeTab.id, url)}
+          />
         ) : (
           <iframe
             key={`${activeTab.id}-${activeTab.reloadNonce}`}

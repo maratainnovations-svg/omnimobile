@@ -33,22 +33,18 @@ export const Navbar: React.FC = () => {
         <div className="flex items-center justify-between h-16">
 
           {/* Logo & Brand */}
-          <div className="flex items-center space-x-3 cursor-pointer" onClick={() => setActiveTab('dashboard')}>
-            <div className="w-10 h-10 rounded-xl bg-gradient-to-tr from-indigo-500 via-purple-500 to-pink-500 flex items-center justify-center shadow-lg shadow-indigo-500/20">
-              <Smartphone className="w-6 h-6 text-white" />
+          <button
+            type="button"
+            className="flex items-center space-x-2.5 cursor-pointer whitespace-nowrap shrink-0 text-left"
+            onClick={() => setActiveTab('dashboard')}
+          >
+            <div className="w-8 h-8 rounded-lg bg-gradient-to-tr from-sky-500 to-indigo-600 flex items-center justify-center shadow">
+              <Smartphone className="w-4 h-4 text-white" />
             </div>
-            <div>
-              <div className="flex items-center space-x-2">
-                <span className="font-bold text-lg tracking-tight bg-gradient-to-r from-white via-slate-200 to-slate-400 bg-clip-text text-transparent">
-                  OmniMobile
-                </span>
-                <span className="text-xs px-2 py-0.5 rounded-full bg-indigo-500/20 text-indigo-300 font-medium border border-indigo-500/30">
-                  v2.5
-                </span>
-              </div>
-              <p className="text-xs text-slate-400">Universal iOS & Android Emulator</p>
-            </div>
-          </div>
+            <span className="font-bold text-lg tracking-tight text-white">
+              OmniMobile
+            </span>
+          </button>
 
           {/* Navigation Links */}
           <nav className="hidden md:flex items-center space-x-1">
@@ -59,9 +55,9 @@ export const Navbar: React.FC = () => {
                 <button
                   key={item.id}
                   onClick={() => setActiveTab(item.id as any)}
-                  className={`flex items-center space-x-2 px-3 py-2 rounded-lg text-sm font-medium transition-all ${
+                  className={`flex items-center space-x-1.5 px-3 py-2 rounded-lg text-sm font-medium transition-colors whitespace-nowrap shrink-0 ${
                     isActive
-                      ? 'bg-indigo-600 text-white shadow-md shadow-indigo-600/30'
+                      ? 'bg-indigo-600 text-white'
                       : 'text-slate-300 hover:bg-slate-800 hover:text-white'
                   }`}
                 >
@@ -73,13 +69,10 @@ export const Navbar: React.FC = () => {
           </nav>
 
           {/* Right Action Bar */}
-          <div className="flex items-center space-x-3">
-            <div className="hidden lg:flex items-center space-x-2 bg-slate-800/80 px-3 py-1.5 rounded-full border border-slate-700/60 text-xs">
-              <ShieldCheck className={`w-3.5 h-3.5 ${runtimeStatus.connected ? 'text-emerald-400' : 'text-amber-400'}`} />
-              <span className="text-slate-300">
-                <strong className="text-white uppercase">{activeOS}</strong> • {runtimeStatus.connected ? 'Remote VM' : 'Sandbox'}
-              </span>
-            </div>
+          <div className="flex items-center space-x-3 shrink-0">
+            <span className="hidden lg:inline text-xs text-slate-400 whitespace-nowrap">
+              {activeOS === 'ios' ? 'iOS' : 'Android'} · {runtimeStatus.connected ? 'Remote VM' : 'Browser Sandbox'}
+            </span>
 
             <button
               onClick={() => updateSettings({ darkMode: !settings.darkMode })}
