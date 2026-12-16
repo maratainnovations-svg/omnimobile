@@ -1,62 +1,98 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { useEmulator } from '../context/EmulatorContext';
 import { POPULAR_BOOKMARKS } from '../utils/mockData';
-import { 
-  Globe, 
-  Search, 
-  RotateCw, 
-  ArrowLeft, 
-  ArrowRight, 
-  Plus, 
-  X, 
-  Bookmark, 
-  Shield, 
-  Smartphone, 
-  Monitor, 
-  ExternalLink 
+import {
+  Globe,
+  RotateCw,
+  ArrowLeft,
+  ArrowRight,
+  Home,
+  Plus,
+  X,
+  Bookmark,
+  Shield,
+  Smartphone,
+  Monitor,
+  ExternalLink,
+  Maximize2,
+  Minimize2,
+  PlusSquare,
+  WifiOff,
+  Check
 } from 'lucide-react';
 
 export const BrowserView: React.FC = () => {
-  const { browserTabs, activeBrowserTabId, createBrowserTab, closeBrowserTab, updateBrowserTab, setActiveBrowserTabId, addLog } = useEmulator();
-  const [inputUrl, setInputUrl] = useState('');
-  const [isDesktopMode, setIsDesktopMode] = useState(false);
+  const {
+    browserTabs,
+    activeBrowserTabId,
+    createBrowserTab,
+    closeBrowserTab,
+    updateBrowserTab,
+    setActiveBrowserTabId,
+    navigateTab,
+    goBackTab,
+    goForwardTab,
+    refreshTab,
+    homeTab,
+    installPwaApp,
+    openUrlInDevice,
+    activeOS,
+    settings,
+  } = useEmulator();
 
   const activeTab = browserTabs.find(t => t.id === activeBrowserTabId) || browserTabs[0];
+  const [inputUrl, setInputUrl] = useState(activeTab.url);
+  const [isDesktopMode, setIsDesktopMode] = useState(false);
+  const [isFullscreen, setIsFullscreen] = useState(false);
+  const [pwaToast, setPwaToast] = useState(false);
+  const [touchPos, setTouchPos] = useState<{ x: number; y: number; active: boolean } | null>(null);
+  const viewportRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    setInputUrl(activeTab.url);
+  }, [activeTab.url, activeTab.id]);
+
+  useEffect(() => {
+    const handleMessage = (event: MessageEvent) => {
+      if (event.data?.type === 'omnimobile-navigate' && typeof event.data.url === 'string') {
+        navigateTab(activeTab.id, event.data.url);
+      }
+    };
+    window.addEventListener('message', handleMessage);
+    return () => window.removeEventListener('message', handleMessage);
+  }, [activeTab.id, navigateTab]);
 
   const handleNavigate = (e: React.FormEvent) => {
     e.preventDefault();
-    let target = inputUrl.trim();
-    if (!target) return;
-    if (!target.startsWith('http://') && !target.startsWith('https://')) {
-      if (target.includes('.') && !target.includes(' ')) {
-        target = `https://${target}`;
-      } else {
-        target = `https://www.google.com/search?q=${encodeURIComponent(target)}`;
-      }
-    }
-    updateBrowserTab(activeTab.id, { url: target, title: target, isLoading: true });
-    addLog('info', `Browser navigating to: ${target}`, 'browser');
-    setTimeout(() => {
-      updateBrowserTab(activeTab.id, { isLoading: false });
-    }, 500);
+    navigateTab(activeTab.id, inputUrl);
   };
 
-  const handleBookmarkClick = (url: string) => {
-    updateBrowserTab(activeTab.id, { url, title: url, isLoading: true });
-    addLog('info', `Browser opening bookmark: ${url}`, 'browser');
-    setTimeout(() => {
-      updateBrowserTab(activeTab.id, { isLoading: false });
-    }, 400);
+  const handleMouseMove = (e: React.MouseEvent<HTMLDivElement>) => {
+    if (!settings.touchSimulation || !viewportRef.current) return;
+    const rect = viewportRef.current.getBoundingClientRect();
+    setTouchPos({
+      x: e.clientX - rect.left,
+      y: e.clientY - rect.top,
+      active: e.buttons === 1,
+    });
   };
 
-  const proxyUrl = `/api/proxy?url=${encodeURIComponent(activeTab.url)}`;
+  const handleInstallPwa = () => {
+    installPwaApp(activeTab.url, activeTab.title, activeOS);
+    setPwaToast(true);
+    setTimeout(() => setPwaToast(false), 2500);
+  };
+
+  const isOffline = settings.networkType === 'Offline';
+  const effectiveUa = isDesktopMode ? 'desktop' : activeTab.userAgentMode;
+  const proxyUrl = `/api/proxy?url=${encodeURIComponent(activeTab.url)}&ua=${effectiveUa}&_r=${activeTab.reloadNonce}`;
 
   return (
-    <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8 space-y-6 animate-fadeIn">
-      
+    <div className={`${isFullscreen ? 'fixed inset-0 z-50 bg-slate-950 p-4 flex flex-col' : 'max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6 space-y-5'} animate-fadeIn`}>
+
       {/* Browser Top Bar & Tabs */}
-      <div className="bg-slate-900 border border-slate-800 rounded-3xl p-6 shadow-xl space-y-4">
-        
+      <div className="bg-slate-900 border border-slate-800 rounded-3xl p-5 shadow-xl space-y-3.5 shrink-0">
+
         {/* Tabs bar */}
         <div className="flex items-center space-x-2 overflow-x-auto pb-2 border-b border-slate-800">
           {browserTabs.map((tab) => {
@@ -65,9 +101,9 @@ export const BrowserView: React.FC = () => {
               <div
                 key={tab.id}
                 onClick={() => { setActiveBrowserTabId(tab.id); setInputUrl(tab.url); }}
-                className={`flex items-center space-x-2 px-3.5 py-2 rounded-xl text-xs font-medium cursor-pointer transition-all ${
-                  isActive 
-                    ? 'bg-indigo-600 text-white shadow-md' 
+                className={`flex items-center space-x-2 px-3.5 py-1.5 rounded-xl text-xs font-medium cursor-pointer transition-all ${
+                  isActive
+                    ? 'bg-indigo-600 text-white shadow-md'
                     : 'bg-slate-800 text-slate-300 hover:bg-slate-700'
                 }`}
               >
@@ -86,7 +122,7 @@ export const BrowserView: React.FC = () => {
           })}
           <button
             onClick={() => createBrowserTab()}
-            className="p-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 transition-colors"
+            className="p-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 transition-colors"
             title="New Tab"
           >
             <Plus className="w-4 h-4" />
@@ -94,40 +130,58 @@ export const BrowserView: React.FC = () => {
         </div>
 
         {/* Navigation Controls & URL Bar */}
-        <form onSubmit={handleNavigate} className="flex items-center space-x-3">
+        <form onSubmit={handleNavigate} className="flex flex-wrap items-center gap-2">
           <div className="flex items-center space-x-1">
-            <button type="button" className="p-2.5 rounded-xl bg-slate-800 text-slate-400 hover:text-white transition-colors">
+            <button
+              type="button"
+              disabled={!activeTab.canGoBack}
+              onClick={() => goBackTab(activeTab.id)}
+              className="p-2.5 rounded-xl bg-slate-800 text-slate-300 hover:text-white disabled:opacity-30 transition-colors"
+              title="Back"
+            >
               <ArrowLeft className="w-4 h-4" />
             </button>
-            <button type="button" className="p-2.5 rounded-xl bg-slate-800 text-slate-400 hover:text-white transition-colors">
+            <button
+              type="button"
+              disabled={!activeTab.canGoForward}
+              onClick={() => goForwardTab(activeTab.id)}
+              className="p-2.5 rounded-xl bg-slate-800 text-slate-300 hover:text-white disabled:opacity-30 transition-colors"
+              title="Forward"
+            >
               <ArrowRight className="w-4 h-4" />
             </button>
-            <button 
-              type="button" 
-              onClick={() => {
-                updateBrowserTab(activeTab.id, { isLoading: true });
-                setTimeout(() => updateBrowserTab(activeTab.id, { isLoading: false }), 400);
-              }}
-              className="p-2.5 rounded-xl bg-slate-800 text-slate-400 hover:text-white transition-colors"
+            <button
+              type="button"
+              onClick={() => refreshTab(activeTab.id)}
+              className="p-2.5 rounded-xl bg-slate-800 text-slate-300 hover:text-white transition-colors"
+              title="Refresh"
             >
-              <RotateCw className={`w-4 h-4 ${activeTab.isLoading ? 'animate-spin' : ''}`} />
+              <RotateCw className={`w-4 h-4 ${activeTab.isLoading ? 'animate-spin text-indigo-400' : ''}`} />
+            </button>
+            <button
+              type="button"
+              onClick={() => homeTab(activeTab.id)}
+              className="p-2.5 rounded-xl bg-slate-800 text-slate-300 hover:text-white transition-colors"
+              title="Home"
+            >
+              <Home className="w-4 h-4" />
             </button>
           </div>
 
-          <div className="flex-1 relative flex items-center">
+          <div className="flex-1 min-w-[220px] relative flex items-center">
             <Shield className="absolute left-3.5 w-4 h-4 text-emerald-400" />
             <input
               type="text"
-              value={inputUrl || activeTab.url}
+              value={inputUrl}
               onChange={e => setInputUrl(e.target.value)}
-              placeholder="Enter URL (e.g. https://www.google.com)"
+              placeholder="Enter URL (e.g. https://en.wikipedia.org)"
               className="w-full bg-slate-950 border border-slate-800 rounded-xl pl-10 pr-4 py-2.5 text-sm text-white focus:outline-none focus:border-indigo-500 font-mono shadow-inner"
             />
           </div>
 
           <button
             type="submit"
-            className="bg-indigo-600 hover:bg-indigo-500 text-white px-6 py-2.5 rounded-xl text-sm font-semibold transition-colors shadow-md shadow-indigo-600/30"
+            className="bg-indigo-600 hover:bg-indigo-500 text-white px-5 py-2.5 rounded-xl text-sm font-semibold transition-colors shadow-md shadow-indigo-600/30"
           >
             Go
           </button>
@@ -143,8 +197,8 @@ export const BrowserView: React.FC = () => {
             {POPULAR_BOOKMARKS.map(b => (
               <button
                 key={b.url}
-                onClick={() => handleBookmarkClick(b.url)}
-                className="px-3 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 transition-colors flex items-center space-x-1 whitespace-nowrap shadow-sm"
+                onClick={() => navigateTab(activeTab.id, b.url)}
+                className="px-2.5 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 transition-colors flex items-center space-x-1 whitespace-nowrap"
               >
                 <span>{b.icon}</span>
                 <span>{b.name}</span>
@@ -152,53 +206,126 @@ export const BrowserView: React.FC = () => {
             ))}
           </div>
 
-          <div className="flex items-center space-x-3">
-            <a 
-              href={activeTab.url} 
-              target="_blank" 
-              rel="noreferrer"
-              className="flex items-center space-x-1 px-3 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 font-medium transition-colors"
+          <div className="flex flex-wrap items-center gap-2">
+            {/* User Agent Selector */}
+            <select
+              value={activeTab.userAgentMode}
+              onChange={e => {
+                const ua = e.target.value as 'ios' | 'android' | 'desktop';
+                setIsDesktopMode(ua === 'desktop');
+                updateBrowserTab(activeTab.id, { userAgentMode: ua, reloadNonce: activeTab.reloadNonce + 1 });
+              }}
+              className="bg-slate-800 border border-slate-700 text-slate-200 rounded-xl px-2.5 py-1.5 text-xs font-medium focus:outline-none"
+              title="Browser User-Agent"
             >
-              <ExternalLink className="w-3.5 h-3.5 text-indigo-400" />
-              <span>Open Direct</span>
-            </a>
+              <option value="ios">UA: iOS Safari</option>
+              <option value="android">UA: Android Chrome</option>
+              <option value="desktop">UA: Desktop</option>
+            </select>
+
+            <button
+              onClick={handleInstallPwa}
+              className="flex items-center space-x-1 px-3 py-1.5 rounded-xl bg-emerald-600/20 hover:bg-emerald-600/30 text-emerald-300 font-medium transition-colors"
+              title="Add Web App to Home Screen"
+            >
+              {pwaToast ? <Check className="w-3.5 h-3.5" /> : <PlusSquare className="w-3.5 h-3.5" />}
+              <span>{pwaToast ? 'Added to Home' : 'Install PWA'}</span>
+            </button>
+
+            <button
+              onClick={() => openUrlInDevice(activeTab.url, activeOS)}
+              className="flex items-center space-x-1 px-3 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 font-medium transition-colors"
+            >
+              <Smartphone className="w-3.5 h-3.5 text-indigo-400" />
+              <span>Open in {activeOS === 'ios' ? 'iPhone' : 'Android'}</span>
+            </button>
 
             <button
               onClick={() => setIsDesktopMode(!isDesktopMode)}
-              className={`flex items-center space-x-1.5 px-3.5 py-1.5 rounded-xl font-medium transition-colors ${
-                isDesktopMode ? 'bg-indigo-600 text-white shadow-md' : 'bg-slate-800 text-slate-300 hover:bg-slate-700'
+              className={`flex items-center space-x-1.5 px-3 py-1.5 rounded-xl font-medium transition-colors ${
+                isDesktopMode ? 'bg-indigo-600 text-white' : 'bg-slate-800 text-slate-300 hover:bg-slate-700'
               }`}
             >
               {isDesktopMode ? <Monitor className="w-3.5 h-3.5" /> : <Smartphone className="w-3.5 h-3.5" />}
-              <span>{isDesktopMode ? 'Desktop View' : 'Mobile View'}</span>
+              <span>{isDesktopMode ? 'Desktop' : 'Mobile'}</span>
             </button>
+
+            <button
+              onClick={() => setIsFullscreen(!isFullscreen)}
+              className="p-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300"
+              title={isFullscreen ? 'Exit Fullscreen' : 'Fullscreen Browser'}
+            >
+              {isFullscreen ? <Minimize2 className="w-4 h-4" /> : <Maximize2 className="w-4 h-4" />}
+            </button>
+
+            <a
+              href={activeTab.url}
+              target="_blank"
+              rel="noreferrer"
+              className="flex items-center space-x-1 px-2.5 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 font-medium transition-colors"
+              title="Open Original URL in New Tab"
+            >
+              <ExternalLink className="w-3.5 h-3.5 text-indigo-400" />
+            </a>
           </div>
         </div>
-
       </div>
 
       {/* Browser Viewport Frame */}
-      <div className="flex justify-center">
-        <div className={`bg-slate-900 border border-slate-800 rounded-3xl overflow-hidden shadow-2xl transition-all ${
-          isDesktopMode ? 'w-full max-w-6xl h-[700px]' : 'w-[414px] h-[780px] border-4 border-slate-800 rounded-[44px]'
-        }`}>
+      <div className={`flex justify-center ${isFullscreen ? 'flex-1 mt-4 overflow-hidden' : ''}`}>
+        <div
+          ref={viewportRef}
+          onMouseMove={handleMouseMove}
+          onMouseLeave={() => setTouchPos(null)}
+          className={`bg-slate-900 border border-slate-800 overflow-hidden shadow-2xl transition-all relative ${
+            isFullscreen
+              ? 'w-full h-full rounded-2xl'
+              : isDesktopMode
+              ? 'w-full max-w-6xl h-[700px] rounded-3xl'
+              : 'w-[414px] h-[760px] border-4 border-slate-800 rounded-[44px]'
+          }`}
+        >
           <div className="w-full h-full bg-white relative flex flex-col">
-            
-            {activeTab.isLoading ? (
-              <div className="absolute inset-0 bg-slate-950/20 backdrop-blur-sm flex items-center justify-center z-20">
+            {activeTab.isLoading && !isOffline && (
+              <div className="absolute inset-0 bg-slate-950/20 backdrop-blur-sm flex items-center justify-center z-20 pointer-events-none">
                 <div className="w-8 h-8 border-4 border-indigo-600 border-t-transparent rounded-full animate-spin"></div>
               </div>
-            ) : null}
+            )}
 
-            {/* Embedded Web View via Proxy */}
-            <iframe
-              key={proxyUrl}
-              src={proxyUrl}
-              title={activeTab.title}
-              className="w-full h-full border-0 flex-1"
-              sandbox="allow-scripts allow-same-origin allow-forms allow-popups"
-            />
+            {isOffline ? (
+              <div className="w-full h-full bg-slate-950 text-white flex flex-col items-center justify-center p-8 text-center space-y-3">
+                <WifiOff className="w-10 h-10 text-rose-400" />
+                <h3 className="font-bold text-lg">Offline Mode Enabled</h3>
+                <p className="text-xs text-slate-400 max-w-xs">
+                  Network condition is set to Offline in Device Settings. Switch back to 5G, 4G, or Wi-Fi to browse.
+                </p>
+                <button
+                  onClick={() => refreshTab(activeTab.id)}
+                  className="px-4 py-2 rounded-xl bg-indigo-600 text-xs font-semibold"
+                >
+                  Retry Connection
+                </button>
+              </div>
+            ) : (
+              <iframe
+                key={proxyUrl}
+                src={proxyUrl}
+                title={activeTab.title}
+                className="w-full h-full border-0 flex-1"
+                sandbox="allow-scripts allow-same-origin allow-forms allow-popups"
+              />
+            )}
 
+            {settings.touchSimulation && touchPos && (
+              <div
+                className={`pointer-events-none absolute -translate-x-1/2 -translate-y-1/2 rounded-full border-2 transition-transform duration-75 z-30 ${
+                  touchPos.active
+                    ? 'w-7 h-7 bg-indigo-500/30 border-indigo-400 scale-90'
+                    : 'w-5 h-5 bg-slate-400/20 border-slate-400/70'
+                }`}
+                style={{ left: `${touchPos.x}px`, top: `${touchPos.y}px` }}
+              />
+            )}
           </div>
         </div>
       </div>
