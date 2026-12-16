@@ -101,17 +101,21 @@ export async function validatePublicHttpUrl(rawUrl: string): Promise<URL> {
 export async function safeFetchPublicUrl(
   rawUrl: string,
   headers: Record<string, string>,
-  maxRedirects = 5
+  maxRedirects = 5,
+  options?: { method?: string; timeoutMs?: number }
 ): Promise<{ response: Response; finalUrl: string }> {
   let currentUrl = rawUrl;
+  const method = options?.method || 'GET';
+  const timeoutMs = options?.timeoutMs ?? 12000;
 
   for (let i = 0; i <= maxRedirects; i++) {
     const validated = await validatePublicHttpUrl(currentUrl);
     const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), 12000);
+    const timeout = setTimeout(() => controller.abort(), timeoutMs);
 
     try {
       const response = await fetch(validated.toString(), {
+        method,
         headers,
         redirect: 'manual',
         signal: controller.signal,

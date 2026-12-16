@@ -410,6 +410,151 @@ async function createServer() {
     res.json({ supported: true, mode: 'remote', launched: true });
   });
 
+  // Fast check whether a URL allows direct iframe embedding (HEAD with 2.5s timeout)
+  app.get('/api/check-embed', async (req, res) => {
+    const targetUrl = typeof req.query.url === 'string' ? req.query.url.trim() : '';
+    if (!targetUrl) {
+      return res.status(400).json({ embeddable: false, error: 'Missing url parameter' });
+    }
+    try {
+      const parsed = new URL(targetUrl);
+      // Google igu=1 supports direct iframe embedding natively
+      if (
+        (parsed.protocol === 'http:' || parsed.protocol === 'https:') &&
+        (parsed.hostname === 'google.com' || parsed.hostname.endsWith('.google.com')) &&
+        parsed.searchParams.get('igu') === '1'
+      ) {
+        return res.json({ embeddable: true, finalUrl: parsed.toString(), reason: null });
+      }
+
+      let result = await safeFetchPublicUrl(
+        targetUrl,
+        { 'User-Agent': USER_AGENTS.ios },
+        5,
+        { method: 'HEAD', timeoutMs: 2500 }
+      );
+      if (result.response.status === 405 || result.response.status === 501) {
+        result = await safeFetchPublicUrl(
+          targetUrl,
+          { 'User-Agent': USER_AGENTS.ios },
+          5,
+          { method: 'GET', timeoutMs: 2500 }
+        );
+      }
+
+      const xfo = (result.response.headers.get('x-frame-options') || '').toLowerCase();
+      const csp = (result.response.headers.get('content-security-policy') || '').toLowerCase();
+
+      const blocksXfo = xfo.includes('deny') || xfo.includes('sameorigin');
+      let blocksCsp = false;
+      const faMatch = csp.match(/frame-ancestors\s+([^;]+)/);
+      if (faMatch) {
+        const policy = faMatch[1].trim();
+        if (policy !== '*' && !policy.includes('https:') && !policy.includes('http:')) {
+          blocksCsp = true;
+        }
+      }
+
+      res.json({
+        embeddable: !blocksXfo && !blocksCsp,
+        finalUrl: result.finalUrl,
+        reason: blocksXfo ? 'X-Frame-Options' : blocksCsp ? 'CSP frame-ancestors' : null,
+      });
+    } catch (err: any) {
+      res.json({ embeddable: false, reason: err?.message || 'Check failed' });
+    }
+  });
+
+  // Built-in Mobile Browser Start Page
+  app.get('/api/home', (req, res) => {
+    const theme = req.query.theme === 'light' ? 'light' : 'dark';
+    const isDark = theme === 'dark';
+    const bg = isDark ? '#020617' : '#f8fafc';
+    const cardBg = isDark ? '#0f172a' : '#ffffff';
+    const border = isDark ? '#1e293b' : '#e2e8f0';
+    const text = isDark ? '#f8fafc' : '#0f172a';
+    const muted = isDark ? '#94a3b8' : '#475569';
+
+    const shortcuts = [
+      { name: 'Google', url: 'https://www.google.com/webhp?igu=1', badge: 'G', color: '#3b82f6' },
+      { name: 'GitHub', url: 'https://github.com', badge: 'GH', color: '#6366f1' },
+      { name: 'Hacker News', url: 'https://news.ycombinator.com', badge: 'Y', color: '#f97316' },
+      { name: 'Wikipedia', url: 'https://en.wikipedia.org', badge: 'W', color: '#64748b' },
+      { name: 'MDN Docs', url: 'https://developer.mozilla.org', badge: 'M', color: '#0ea5e9' },
+      { name: 'Tailwind', url: 'https://tailwindcss.com', badge: 'TW', color: '#14b8a6' },
+    ];
+
+    const tilesHtml = shortcuts.map(s => `
+      <a href="${escapeHtml(s.url)}" data-nav-url="${escapeHtml(s.url)}" class="tile">
+        <div class="badge" style="background:${s.color}">${escapeHtml(s.badge)}</div>
+        <div class="label">${escapeHtml(s.name)}</div>
+      </a>
+    `).join('');
+
+    res.setHeader('Content-Type', 'text/html; charset=utf-8').send(`
+      <!doctype html>
+      <html>
+        <head>
+          <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+          <style>
+            * { box-sizing: border-box; }
+            body { margin: 0; font-family: system-ui, -apple-system, sans-serif; background: ${bg}; color: ${text}; padding: 28px 18px; min-height: 100vh; display: flex; flex-direction: column; justify-content: center; }
+            .wrap { max-width: 420px; width: 100%; margin: 0 auto; }
+            .brand { text-align: center; margin-bottom: 20px; }
+            .brand h1 { font-size: 22px; margin: 0 0 4px; font-weight: 800; letter-spacing: -0.02em; }
+            .brand p { font-size: 12px; color: ${muted}; margin: 0; }
+            .search-form { display: flex; gap: 8px; margin-bottom: 24px; }
+            .search-form input { flex: 1; padding: 11px 14px; border-radius: 14px; border: 1px solid ${border}; background: ${cardBg}; color: ${text}; font-size: 13px; outline: none; }
+            .search-form input:focus { border-color: #6366f1; }
+            .search-form button { padding: 11px 16px; border-radius: 14px; border: none; background: #4f46e5; color: #fff; font-weight: 700; font-size: 13px; cursor: pointer; }
+            .section-title { font-size: 11px; text-transform: uppercase; letter-spacing: 0.06em; color: ${muted}; font-weight: 700; margin-bottom: 10px; }
+            .grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; }
+            .tile { display: flex; flex-direction: column; align-items: center; text-decoration: none; background: ${cardBg}; border: 1px solid ${border}; border-radius: 16px; padding: 14px 8px; gap: 8px; }
+            .tile:hover { border-color: #6366f1; }
+            .badge { width: 36px; height: 36px; border-radius: 11px; color: #fff; font-weight: 800; font-size: 13px; display: flex; align-items: center; justify-content: center; }
+            .label { font-size: 11px; font-weight: 600; color: ${text}; text-align: center; }
+          </style>
+        </head>
+        <body>
+          <div class="wrap">
+            <div class="brand">
+              <h1>Mobile Browser</h1>
+              <p>Search the entire web or enter any website URL</p>
+            </div>
+            <form class="search-form" id="hf">
+              <input type="text" id="hq" placeholder="Search web or type domain (e.g. github.com)" autofocus />
+              <button type="submit">Go</button>
+            </form>
+            <div class="section-title">Quick Shortcuts</div>
+            <div class="grid">${tilesHtml}</div>
+          </div>
+          <script>
+            document.getElementById('hf').addEventListener('submit', function(e) {
+              e.preventDefault();
+              var val = document.getElementById('hq').value.trim();
+              if (val) window.parent.postMessage({ type: 'omnimobile-navigate', url: val }, '*');
+            });
+            document.querySelectorAll('a[data-nav-url]').forEach(function(a) {
+              a.addEventListener('click', function(e) {
+                e.preventDefault();
+                window.parent.postMessage({ type: 'omnimobile-navigate', url: a.getAttribute('data-nav-url') }, '*');
+              });
+            });
+          </script>
+        </body>
+      </html>
+    `);
+  });
+
+  // Fast Search Redirect to Google Search (igu=1 iframe-friendly)
+  app.get('/api/search', (req, res) => {
+    const q = typeof req.query.q === 'string' ? req.query.q.trim() : '';
+    if (!q) {
+      return res.redirect('https://www.google.com/webhp?igu=1');
+    }
+    return res.redirect(`https://www.google.com/search?igu=1&q=${encodeURIComponent(q)}`);
+  });
+
   // Hardened SSRF-safe HTTP Proxy with navigation interception & header stripping
   app.get('/api/proxy', async (req, res) => {
     const targetUrl = typeof req.query.url === 'string' ? req.query.url.trim() : '';
@@ -431,7 +576,6 @@ async function createServer() {
       const parsedFinal = new URL(finalUrl);
       const origin = parsedFinal.origin;
 
-      // Non-HTML assets (images/JSON/plain text)
       if (!contentType.includes('text/html') && !contentType.includes('application/xhtml+xml')) {
         const arrayBuf = await response.arrayBuffer();
         res.setHeader('Content-Type', contentType);
@@ -440,8 +584,9 @@ async function createServer() {
       }
 
       let html = await response.text();
+      // Remove crossorigin attributes on module/stylesheet tags so base-href assets load cleanly
+      html = html.replace(/\s+crossorigin(?:=(?:"[^"]*"|'[^']*'|[^\s>]+))?/gi, '');
 
-      // Inject <base> + safe navigation script so link clicks navigate through proxy & update parent browser bar
       const navHelperScript = `
 <script>
 (function() {

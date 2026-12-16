@@ -1,4 +1,4 @@
-import React, { createContext, useContext, useState, useEffect, useCallback } from 'react';
+import React, { createContext, useContext, useState, useEffect, useCallback, useRef } from 'react';
 import {
   ActiveTab,
   OSPlatform,
@@ -37,6 +37,7 @@ interface EmulatorContextType {
   updateBrowserTab: (id: string, updates: Partial<BrowserTab>) => void;
   setActiveBrowserTabId: (id: string) => void;
   navigateTab: (tabId: string, rawUrl: string) => void;
+  markTabLoaded: (tabId: string) => void;
   goBackTab: (tabId: string) => void;
   goForwardTab: (tabId: string) => void;
   refreshTab: (tabId: string) => void;
@@ -66,16 +67,93 @@ interface EmulatorContextType {
 
 const EmulatorContext = createContext<EmulatorContextType | undefined>(undefined);
 
+function upgradeGoogleIguUrl(rawHttpUrl: string): string {
+  try {
+    const u = new URL(rawHttpUrl);
+    if ((u.hostname === 'google.com' || u.hostname === 'www.google.com') && !u.searchParams.has('igu')) {
+      if (u.pathname === '/' || u.pathname === '/webhp') {
+        u.pathname = '/webhp';
+        u.searchParams.set('igu', '1');
+        return u.toString();
+      }
+      if (u.pathname === '/search') {
+        u.searchParams.set('igu', '1');
+        return u.toString();
+      }
+    }
+  } catch { /* ignore */ }
+  return rawHttpUrl;
+}
+
 function normalizeInputUrl(raw: string): string {
   const trimmed = raw.trim();
   if (!trimmed) return HOME_URL;
-  if (trimmed.startsWith('http://') || trimmed.startsWith('https://')) {
+  if (trimmed.startsWith('home://')) {
     return trimmed;
   }
-  if (trimmed.includes('.') && !trimmed.includes(' ')) {
-    return `https://${trimmed}`;
+  if (trimmed.startsWith('search://')) {
+    const q = trimmed.slice('search://'.length).trim();
+    return q
+      ? `https://www.google.com/search?igu=1&q=${encodeURIComponent(q)}`
+      : 'https://www.google.com/webhp?igu=1';
   }
-  return `https://www.google.com/search?q=${encodeURIComponent(trimmed)}`;
+  if (trimmed.startsWith('http://') || trimmed.startsWith('https://')) {
+    return upgradeGoogleIguUrl(trimmed);
+  }
+  if ((trimmed.includes('.') || trimmed.startsWith('localhost')) && !trimmed.includes(' ')) {
+    return upgradeGoogleIguUrl(`https://${trimmed}`);
+  }
+  return `https://www.google.com/search?igu=1&q=${encodeURIComponent(trimmed)}`;
+}
+
+function isGoogleDomain(hostname: string): boolean {
+  return hostname === 'google.com' || hostname.endsWith('.google.com');
+}
+
+export function formatDisplayUrl(url: string): string {
+  if (!url || url.startsWith('home://')) return '';
+  if (url.startsWith('search://')) return url.slice('search://'.length);
+  try {
+    const u = new URL(url);
+    if (isGoogleDomain(u.hostname) && u.pathname === '/search' && u.searchParams.has('q')) {
+      return u.searchParams.get('q') || url;
+    }
+    if (isGoogleDomain(u.hostname) && u.pathname === '/webhp') {
+      return 'https://www.google.com';
+    }
+  } catch { /* ignore */ }
+  return url;
+}
+
+function isInstantDirectUrl(url: string): boolean {
+  if (url.startsWith('home://')) return true;
+  try {
+    const u = new URL(url);
+    return isGoogleDomain(u.hostname) && u.searchParams.get('igu') === '1';
+  } catch {
+    return false;
+  }
+}
+
+function getTabTitle(url: string): string {
+  if (url === HOME_URL || url.startsWith('home://')) {
+    return 'Start Page';
+  }
+  if (url.startsWith('search://')) {
+    return `Google: ${url.slice('search://'.length)}`;
+  }
+  try {
+    const u = new URL(url);
+    if (isGoogleDomain(u.hostname) && u.pathname === '/search' && u.searchParams.get('q')) {
+      return `${u.searchParams.get('q')} - Google Search`;
+    }
+    if (isGoogleDomain(u.hostname) && u.pathname === '/webhp') {
+      return 'Google';
+    }
+    return u.hostname.replace(/^www\./, '') || url;
+  } catch {
+    return url.replace(/^https?:\/\//, '').split('/')[0] || url;
+  }
 }
 
 export const EmulatorProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
@@ -116,13 +194,16 @@ export const EmulatorProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     {
       id: 'tab-1',
       url: HOME_URL,
-      title: 'Wikipedia',
+      loadedUrl: HOME_URL,
+      title: 'Start Page',
       isLoading: false,
       history: [HOME_URL],
       historyIndex: 0,
       canGoBack: false,
       canGoForward: false,
       userAgentMode: 'ios',
+      embedMode: 'auto',
+      useDirectEmbed: true,
       reloadNonce: 0,
     }
   ]);
@@ -391,29 +472,110 @@ export const EmulatorProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     installApp(pwaApp);
   };
 
+  const loadingTimersRef = useRef<Record<string, ReturnType<typeof setTimeout>>>({});
+
+  const clearTabSafetyTimer = useCallback((tabId: string) => {
+    const existing = loadingTimersRef.current[tabId];
+    if (existing) {
+      clearTimeout(existing);
+      delete loadingTimersRef.current[tabId];
+    }
+  }, []);
+
+  const scheduleTabSafetyTimer = useCallback((tabId: string) => {
+    clearTabSafetyTimer(tabId);
+    loadingTimersRef.current[tabId] = setTimeout(() => {
+      setBrowserTabs(prev => prev.map(t => (t.id === tabId ? { ...t, isLoading: false } : t)));
+      delete loadingTimersRef.current[tabId];
+    }, 6000);
+  }, [clearTabSafetyTimer]);
+
+  const markTabLoaded = useCallback((tabId: string) => {
+    clearTabSafetyTimer(tabId);
+    setBrowserTabs(prev => prev.map(t => (t.id === tabId && t.isLoading ? { ...t, isLoading: false } : t)));
+  }, [clearTabSafetyTimer]);
+
+  const probeEmbedMode = useCallback(async (tabId: string, targetUrl: string) => {
+    if (isInstantDirectUrl(targetUrl)) {
+      setBrowserTabs(prev =>
+        prev.map(t =>
+          t.id === tabId && t.url === targetUrl
+            ? { ...t, loadedUrl: targetUrl, useDirectEmbed: true }
+            : t
+        )
+      );
+      scheduleTabSafetyTimer(tabId);
+      if (!targetUrl.startsWith('home://')) {
+        recordNetworkLog({
+          method: 'GET',
+          url: targetUrl,
+          status: '200 (Direct)',
+          latencyMs: 0,
+          userAgent: activeOS,
+        });
+      }
+      return;
+    }
+
+    const start = Date.now();
+    try {
+      const res = await fetch(`/api/check-embed?url=${encodeURIComponent(targetUrl)}`);
+      const data = await res.json();
+      const canDirect = Boolean(data.embeddable);
+      setBrowserTabs(prev =>
+        prev.map(t =>
+          t.id === tabId && t.url === targetUrl
+            ? { ...t, loadedUrl: targetUrl, useDirectEmbed: canDirect }
+            : t
+        )
+      );
+      scheduleTabSafetyTimer(tabId);
+      recordNetworkLog({
+        method: 'GET',
+        url: targetUrl,
+        status: canDirect ? '200 (Direct)' : '200 (Proxied)',
+        latencyMs: Date.now() - start,
+        userAgent: activeOS,
+      });
+    } catch {
+      setBrowserTabs(prev =>
+        prev.map(t =>
+          t.id === tabId && t.url === targetUrl
+            ? { ...t, loadedUrl: targetUrl, useDirectEmbed: false }
+            : t
+        )
+      );
+      scheduleTabSafetyTimer(tabId);
+    }
+  }, [activeOS, recordNetworkLog, scheduleTabSafetyTimer]);
+
   const createBrowserTab = (url = HOME_URL) => {
     const normalized = normalizeInputUrl(url);
+    const instant = isInstantDirectUrl(normalized);
+    const id = `tab-${Date.now()}`;
     const newTab: BrowserTab = {
-      id: `tab-${Date.now()}`,
+      id,
       url: normalized,
-      title: normalized.replace(/^https?:\/\//, '').split('/')[0] || 'New Tab',
-      isLoading: true,
+      loadedUrl: instant ? normalized : HOME_URL,
+      title: getTabTitle(normalized),
+      isLoading: normalized !== HOME_URL,
       history: [normalized],
       historyIndex: 0,
       canGoBack: false,
       canGoForward: false,
       userAgentMode: activeOS,
+      embedMode: 'auto',
+      useDirectEmbed: true,
       reloadNonce: 0,
     };
     setBrowserTabs(prev => [...prev, newTab]);
-    setActiveBrowserTabId(newTab.id);
-    setTimeout(() => {
-      setBrowserTabs(prev => prev.map(t => t.id === newTab.id ? { ...t, isLoading: false } : t));
-    }, 500);
+    setActiveBrowserTabId(id);
+    probeEmbedMode(id, normalized);
   };
 
   const closeBrowserTab = (id: string) => {
     if (browserTabs.length <= 1) return;
+    clearTabSafetyTimer(id);
     setBrowserTabs(prev => {
       const filtered = prev.filter(t => t.id !== id);
       if (activeBrowserTabId === id && filtered.length > 0) {
@@ -429,7 +591,7 @@ export const EmulatorProvider: React.FC<{ children: React.ReactNode }> = ({ chil
 
   const navigateTab = useCallback((tabId: string, rawUrl: string) => {
     const target = normalizeInputUrl(rawUrl);
-    const start = Date.now();
+    const instant = isInstantDirectUrl(target);
     setBrowserTabs(prev => prev.map(t => {
       if (t.id !== tabId) return t;
       const truncated = t.history.slice(0, t.historyIndex + 1);
@@ -438,73 +600,81 @@ export const EmulatorProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       return {
         ...t,
         url: target,
-        title: target.replace(/^https?:\/\//, '').split('/')[0] || target,
+        loadedUrl: instant ? target : t.loadedUrl,
+        useDirectEmbed: instant ? true : t.useDirectEmbed,
+        title: getTabTitle(target),
         isLoading: true,
         history: nextHistory,
         historyIndex: nextIndex,
         canGoBack: nextIndex > 0,
         canGoForward: false,
-        reloadNonce: t.reloadNonce + 1,
       };
     }));
     addLog('info', `Navigating to ${target}`, 'browser');
-    recordNetworkLog({
-      method: 'GET',
-      url: target,
-      status: settings.networkType === 'Offline' ? 'ERR_INTERNET_DISCONNECTED' : '200 (Proxied)',
-      latencyMs: Date.now() - start + 35,
-      userAgent: activeOS,
-    });
-    setTimeout(() => {
-      setBrowserTabs(prev => prev.map(t => t.id === tabId ? { ...t, isLoading: false } : t));
-    }, 550);
-  }, [activeOS, addLog, recordNetworkLog, settings.networkType]);
+    if (settings.networkType === 'Offline') {
+      clearTabSafetyTimer(tabId);
+      recordNetworkLog({
+        method: 'GET',
+        url: target,
+        status: 'ERR_INTERNET_DISCONNECTED',
+        latencyMs: 0,
+        userAgent: activeOS,
+      });
+      setBrowserTabs(prev => prev.map(t => t.id === tabId ? { ...t, loadedUrl: target, isLoading: false } : t));
+      return;
+    }
+    probeEmbedMode(tabId, target);
+  }, [activeOS, addLog, clearTabSafetyTimer, probeEmbedMode, recordNetworkLog, settings.networkType]);
 
   const goBackTab = (tabId: string) => {
+    let targetToProbe: string | null = null;
     setBrowserTabs(prev => prev.map(t => {
       if (t.id !== tabId || t.historyIndex <= 0) return t;
       const nextIndex = t.historyIndex - 1;
       const target = t.history[nextIndex];
+      targetToProbe = target;
+      const instant = isInstantDirectUrl(target);
       return {
         ...t,
         url: target,
-        title: target.replace(/^https?:\/\//, '').split('/')[0] || target,
+        loadedUrl: instant ? target : t.loadedUrl,
+        useDirectEmbed: instant ? true : t.useDirectEmbed,
+        title: getTabTitle(target),
         historyIndex: nextIndex,
         canGoBack: nextIndex > 0,
         canGoForward: nextIndex < t.history.length - 1,
         isLoading: true,
       };
     }));
-    setTimeout(() => {
-      setBrowserTabs(prev => prev.map(t => t.id === tabId ? { ...t, isLoading: false } : t));
-    }, 350);
+    if (targetToProbe) probeEmbedMode(tabId, targetToProbe);
   };
 
   const goForwardTab = (tabId: string) => {
+    let targetToProbe: string | null = null;
     setBrowserTabs(prev => prev.map(t => {
       if (t.id !== tabId || t.historyIndex >= t.history.length - 1) return t;
       const nextIndex = t.historyIndex + 1;
       const target = t.history[nextIndex];
+      targetToProbe = target;
+      const instant = isInstantDirectUrl(target);
       return {
         ...t,
         url: target,
-        title: target.replace(/^https?:\/\//, '').split('/')[0] || target,
+        loadedUrl: instant ? target : t.loadedUrl,
+        useDirectEmbed: instant ? true : t.useDirectEmbed,
+        title: getTabTitle(target),
         historyIndex: nextIndex,
         canGoBack: nextIndex > 0,
         canGoForward: nextIndex < t.history.length - 1,
         isLoading: true,
       };
     }));
-    setTimeout(() => {
-      setBrowserTabs(prev => prev.map(t => t.id === tabId ? { ...t, isLoading: false } : t));
-    }, 350);
+    if (targetToProbe) probeEmbedMode(tabId, targetToProbe);
   };
 
   const refreshTab = (tabId: string) => {
     setBrowserTabs(prev => prev.map(t => t.id === tabId ? { ...t, isLoading: true, reloadNonce: t.reloadNonce + 1 } : t));
-    setTimeout(() => {
-      setBrowserTabs(prev => prev.map(t => t.id === tabId ? { ...t, isLoading: false } : t));
-    }, 450);
+    scheduleTabSafetyTimer(tabId);
   };
 
   const homeTab = (tabId: string) => {
@@ -573,6 +743,7 @@ export const EmulatorProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       updateBrowserTab,
       setActiveBrowserTabId,
       navigateTab,
+      markTabLoaded,
       goBackTab,
       goForwardTab,
       refreshTab,

@@ -218,13 +218,13 @@ export const DEFAULT_INSTALLED_APPS: InstalledApp[] = [
   }
 ];
 
-export const HOME_URL = 'https://en.wikipedia.org';
+export const HOME_URL = 'home://start';
 
 export const POPULAR_BOOKMARKS = [
-  { name: 'Wikipedia', url: 'https://en.wikipedia.org', icon: '📚' },
-  { name: 'Google', url: 'https://www.google.com', icon: '🔍' },
+  { name: 'Google', url: 'https://www.google.com/webhp?igu=1', icon: '🔍' },
   { name: 'GitHub', url: 'https://github.com', icon: '💻' },
   { name: 'Hacker News', url: 'https://news.ycombinator.com', icon: '📰' },
   { name: 'MDN Docs', url: 'https://developer.mozilla.org', icon: '📖' },
-  { name: 'Tailwind CSS', url: 'https://tailwindcss.com', icon: '🎨' }
+  { name: 'Tailwind CSS', url: 'https://tailwindcss.com', icon: '🎨' },
+  { name: 'Wikipedia', url: 'https://en.wikipedia.org', icon: '📚' }
 ];

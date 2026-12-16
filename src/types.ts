@@ -47,6 +47,7 @@ export interface InstalledApp {
 export interface BrowserTab {
   id: string;
   url: string;
+  loadedUrl: string;
   title: string;
   favicon?: string;
   isLoading: boolean;
@@ -55,6 +56,8 @@ export interface BrowserTab {
   canGoBack: boolean;
   canGoForward: boolean;
   userAgentMode: 'ios' | 'android' | 'desktop';
+  embedMode: 'auto' | 'direct' | 'proxy';
+  useDirectEmbed: boolean;
   reloadNonce: number;
 }
 

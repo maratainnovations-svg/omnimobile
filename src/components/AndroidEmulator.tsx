@@ -370,7 +370,13 @@ export const AndroidEmulator: React.FC = () => {
                       placeholder="Search web or enter URL"
                       className="text-xs bg-transparent flex-1 focus:outline-none"
                     />
-                    <Globe className="w-4 h-4 text-slate-400" />
+                    <button
+                      type="submit"
+                      className="p-1 rounded-full text-indigo-400 hover:bg-indigo-500/20 transition-colors"
+                      title="Search"
+                    >
+                      <Globe className="w-4 h-4" />
+                    </button>
                   </form>
 
                   {/* App Grid */}
